@@ -1,7 +1,7 @@
 {
   "name": "qflarebot-plugin-card-debug",
-  "version": "0.1.0",
-  "description": "在同一会话内检查自己下一条 QQ 分享卡片，显示脱敏后的事件字段和网易云歌曲 ID",
+  "version": "0.2.0",
+  "description": "检查 QQ 分享卡片原始 JSON，支持未知字段、嵌套卡片和分段回复",
   "license": "MIT",
   "type": "module",
   "keywords": [

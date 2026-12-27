@@ -1,6 +1,6 @@
 {
   "name": "card-debug",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "apiVersion": 1,
   "permissions": [
     "db"
@@ -13,7 +13,7 @@
       "aliases": [
         "carddebug"
       ],
-      "description": "检查自己下一条卡片的字段",
+      "description": "查看分享卡片原始 JSON",
       "usage": "/卡片调试 [开始|状态|取消]",
       "scenes": [
         "c2c",
@@ -39,5 +39,5 @@
   "services": [],
   "durableObjects": [],
   "displayName": "卡片调试",
-  "description": "检查自己下一条 QQ 消息里的卡片字段、跳转链接类型和网易云歌曲 ID，自动隐藏身份和链接参数。"
+  "description": "以 JSON 原样返回自己下一条消息的正文和分享卡片，保留完整链接、未知字段和嵌套卡片。"
 }

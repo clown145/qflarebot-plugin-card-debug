@@ -1,5 +1,5 @@
 import { definePlugin, type CommandInput, type EventInput, type Session } from '@qqbot/sdk'
-import { report } from './report.js'
+import { fileData, maxPages, needsFile, pages, report } from './report.js'
 
 const lifetime = 120_000
 const usage = '发送 /卡片调试 开始一次测试。也可以用 /卡片调试 状态 或 /卡片调试 取消。'
@@ -36,7 +36,7 @@ async function command({ ctx, session, argText }: CommandInput) {
   const now = Date.now()
   await ctx.db.run('DELETE FROM {pending} WHERE deadline <= ?', now)
   await ctx.db.run('INSERT OR REPLACE INTO {pending} (scope, deadline) VALUES (?, ?)', key, now + lifetime)
-  return '请在 120 秒内向这里分享一张网易云卡片。只检查你接下来的第一条非命令消息，结果会发在这里。没反应可发 /卡片调试 状态。'
+  return '请在 120 秒内分享一张卡片。我会把你在这里发的下一条非命令消息的正文和卡片原样发回，包括完整链接及参数。内容较长时可能发送 JSON 文件。请勿分享隐私内容。可用 /卡片调试 取消。'
 }
 
 export async function observe({ ctx, session }: EventInput) {
@@ -49,14 +49,31 @@ export async function observe({ ctx, session }: EventInput) {
     'DELETE FROM {pending} WHERE scope = ? AND deadline = ? AND deadline > ?', key, row.deadline, Date.now(),
   )
   if (!changes) return
-  const sent = await session.reply(report(session))
-  if (!sent.ok) ctx.logger.warn('卡片调试回复未送达', { status: sent.status, code: sent.code })
+  const json = report(session)
+  const asFile = needsFile(json)
+  async function sendFile() {
+    const sent = await session.reply({ media: { type: 'file', filename: 'card.json', base64: fileData(json) } })
+    if (!sent.ok) ctx.logger.warn('卡片调试文件未送达', { status: sent.status, code: sent.code })
+    return sent.ok
+  }
+  if (asFile && await sendFile()) return
+  let slots = asFile ? maxPages - 1 : maxPages
+  for (const part of pages(json, slots)) {
+    const sent = await session.reply(part)
+    slots--
+    if (!sent.ok) {
+      ctx.logger.warn('卡片调试回复未送达', { status: sent.status, code: sent.code })
+      // A rejected text payload may still fit as JSON. Don't retry on timeouts or exhausted quota.
+      if (!asFile && slots > 0 && (sent.status === 400 || sent.status === 413)) await sendFile()
+      break
+    }
+  }
 }
 
 export default definePlugin({
   name: 'card-debug',
   displayName: '卡片调试',
-  description: '检查自己下一条 QQ 消息里的卡片字段、跳转链接类型和网易云歌曲 ID，自动隐藏身份和链接参数。',
+  description: '以 JSON 原样返回自己下一条消息的正文和分享卡片，保留完整链接、未知字段和嵌套卡片。',
   apiVersion: 1,
   permissions: ['db'],
   hooks: {
@@ -67,7 +84,7 @@ export default definePlugin({
   commands: {
     '卡片调试': {
       aliases: ['carddebug'],
-      description: '检查自己下一条卡片的字段',
+      description: '查看分享卡片原始 JSON',
       usage: '/卡片调试 [开始|状态|取消]',
       scenes: ['c2c', 'group'],
       handler: command,
