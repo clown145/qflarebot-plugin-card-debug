@@ -4,9 +4,11 @@
 
 ## 使用
 
-1. 在 QFlareBot 面板从 `clown145/qflarebot-plugin-card-debug` 安装插件。群聊接收未 @ 机器人的分享时，群主需开启「获取群内全部消息」。
+1. 确认框架已绑定 D1。打开面板「插件 → 添加插件 → 仓库链接」，粘贴 `clown145/qflarebot-plugin-card-debug`，点击「预检」，通过后点击「确认安装并构建」。
 2. 发送 `/卡片调试`（别名 `/carddebug`），等待机器人确认。
 3. 用同一账号在原会话中直接分享一张卡片，限时 **120 秒**。每次只捕获一张，继续测试需重新发送命令。
+
+要接收群里未 @ 机器人的分享，请群主开启[获取群内全部消息](https://qflarebot.github.io/deploy-qq#_5-在群里打开权限)。
 
 `/卡片调试 状态` 可查看剩余时间，`/卡片调试 取消` 可提前结束等待。普通文字、粘贴的链接、引用中的旧卡片以及其他人的分享都不会消耗等待次数。
 
@@ -166,7 +168,7 @@
 
 ## 本地开发
 
-使用 Node.js 22.18+。将插件与 [QFlareBot](https://github.com/QFlareBot/QFlareBot) v0.10.0 或更高版本的源码放在同一父目录下，目录名分别为 `qflarebot-plugin-card-debug` 和 `QFlareBot`。
+使用 Node.js 22.18+ 和 pnpm 10。将插件与 [QFlareBot 源码](https://github.com/QFlareBot/QFlareBot)（v0.10.0 或更高版本）放在同一父目录下，目录名分别为 `qflarebot-plugin-card-debug` 和 `QFlareBot`。
 
 ```sh
 cd QFlareBot
@@ -180,4 +182,4 @@ npm test
 
 修改匹配规则或版本后，运行 `npm run sync` 并提交更新后的 `manifest.json`。
 
-[群消息事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_message_create.html) · [单聊消息事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/c2c_message_create.html) · [插件开发指南](https://github.com/QFlareBot/QFlareBot/blob/main/docs/plugin-guide.md)
+[群消息事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_message_create.html) · [单聊消息事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/c2c_message_create.html) · [插件开发指南](https://qflarebot.github.io/plugin-guide) · [卡片匹配器](https://qflarebot.github.io/plugin-guide#卡片匹配器)
