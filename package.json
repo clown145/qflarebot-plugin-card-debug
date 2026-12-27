@@ -1,6 +1,6 @@
 {
   "name": "qflarebot-plugin-card-debug",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "检查 QQ 分享卡片原始 JSON，支持未知字段、嵌套卡片和分段回复",
   "license": "MIT",
   "type": "module",

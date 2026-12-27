@@ -1,69 +1,183 @@
 # QFlareBot 卡片调试
 
-用 `/卡片调试` 查看 QQ 官方机器人收到的分享卡片。v0.2.0 原样返回卡片 JSON，保留完整链接、参数、未知字段、数组和嵌套对象。插件不限定分享平台，也不访问卡片里的链接。
+插件在群聊或单聊中返回发起者下一张分享卡片的 JSON。v0.3.0 使用 `cards` 匹配器，需要 **QFlareBot v0.10.0 或更高版本**（SDK 契约 v8）。
 
-**群里所有人都能看到回复。** 卡片可能含个人信息和带参数的链接，建议在私聊或专用测试群里试。把结果转发给别人前请先检查内容。
+## 使用
 
-## 试一次
+1. 在 QFlareBot 面板从 `clown145/qflarebot-plugin-card-debug` 安装插件。群聊接收未 @ 机器人的分享时，群主需开启「获取群内全部消息」。
+2. 发送 `/卡片调试`（别名 `/carddebug`），等待机器人确认。
+3. 用同一账号在原会话中直接分享一张卡片，限时 **120 秒**。每次只捕获一张，继续测试需重新发送命令。
 
-1. 在 QFlareBot 面板安装或更新 `clown145/qflarebot-plugin-card-debug`，等构建上线。
-2. 在私聊或测试群发送 **`/卡片调试`**，等机器人回复开始等待。
-3. 在 **120 秒**内用同一账号向原会话分享一张卡片。再测下一张时重新发送命令。
+`/卡片调试 状态` 可查看剩余时间，`/卡片调试 取消` 可提前结束等待。普通文字、粘贴的链接、引用中的旧卡片以及其他人的分享都不会消耗等待次数。
 
-群里直接分享通常没有 @ 机器人，需由群主开启「获取群内全部消息」。如果没有回复，发 `/卡片调试 状态` 检查是否还在等待。若仍在等待，可以再发一个“测”作对照。用 `/卡片调试 取消` 停止等待，英文别名为 `/carddebug`。
+**群内回复对所有群成员可见。** 报告保留卡片中的完整链接和参数。分享测试结果前请检查其中的账号标识和私人链接。
 
-## 返回内容
+## 报告格式
 
-以一张模拟的图文卡片为例，收到的单条回复可以直接作为 JSON 解析。
+- `t` 为 QQ 事件名。`d` 包含消息类型 `message_type`、原始正文 `content`、完整卡片 `ark_data` 及可选的 `msg_elements`。报告省略事件外层的作者、群标识、消息 ID 和 `message_scene`。
+- 只有顶层 `message_type` 为 `3` 且 `ark_data` 为对象的消息才会触发。若该卡片带有嵌套元素，报告保留元素位置与嵌套卡片，省略普通聊天元素的正文。
+- 分段回复带有 `〔序号/总数〕`。删除每段的首行及紧随其后的换行，再按顺序拼接，段间不要添加字符。
+- 超长报告优先发送 UTF-8 文件 `card.json`。文件发送失败时最多补发四段文本，末尾会提示截断。文本发送返回 HTTP 400 或 413 且仍有回复额度时，插件也会尝试发送文件。
+
+插件只申请 `db` 权限。D1 保存机器人、会话与发起者组合的哈希和截止时间。插件不存储卡片或报告，也不访问卡片中的链接。
+
+## 群聊分享样本
+
+以下样本来自五次 `GROUP_MESSAGE_CREATE` 推送。个人标识和图片地址已替换，分享链接省略部分参数。不同客户端或分享方式返回的字段可能不同。
+
+| 来源 | 匹配条件 | 样本中的内容标识 |
+| --- | --- | --- |
+| 网易云音乐 | `type: 'tuwen', tag: '网易云音乐'` | `jump_url` 的 `id` |
+| QQ 音乐 | `type: 'tuwen', tag: 'QQ音乐'` | `jump_url` 的 `songmid`，保留前导零 |
+| 酷狗音乐 | `type: 'tuwen', tag: '酷狗音乐'` | `jump_url` 带有 `action=single`、`hash` 和 `e_album_audio_id` |
+| 哔哩哔哩 | `type: 'miniapp', source: '哔哩哔哩'` | 有标题和预览图，未见跳转链接或 BV 号 |
+| 知乎 | `type: 'miniapp', source: '知乎'` | 有来源和预览图，未见标题、跳转链接或内容 ID |
+
+优先读取 `ark_data.fields`。多行正文中的字段顺序会变化。`desc` 可能含作品说明，`preview` 和 `source_logo` 分别指向预览图和来源图标。
+
+<details>
+<summary>网易云音乐 · tuwen</summary>
 
 ```json
 {
   "t": "GROUP_MESSAGE_CREATE",
   "d": {
     "message_type": 3,
-    "content": "https://example.org/item?id=42&src=app",
+    "content": "[卡片消息] 图文H5\n摘要: [分享]生年不满百 Vive Hodie\ntitle: 生年不满百 Vive Hodie\ndesc: HOYO-MiX\njump_url: https://y.music.163.com/m/song?id=3411268312&userid=example\ntag: 网易云音乐",
     "ark_data": {
+      "prompt": "[分享]生年不满百 Vive Hodie",
       "ark_type": "tuwen",
       "ark_name": "图文H5",
-      "prompt": "[分享]示例",
       "fields": {
-        "title": "示例",
-        "jump_url": "https://example.org/item?id=42&src=app",
-        "extra": [{ "index": 1, "active": true }]
+        "desc": "HOYO-MiX",
+        "jump_url": "https://y.music.163.com/m/song?id=3411268312&userid=example",
+        "title": "生年不满百 Vive Hodie",
+        "tag": "网易云音乐"
       }
     }
   }
 }
 ```
 
-- `t` 取自 `session.rawType`。`d` 从 `session.raw` 选取 `message_type`、`content`、`ark_data` 和 `msg_elements`。卡片内部的所有键和值都按框架收到的内容序列化，不改写或掩码。事件外层的作者、群标识、消息 ID、`message_scene` 等不随报告发送。
-- 遇到并行消息、引用或聊天记录时，递归检查 `msg_elements`，保留元素下标和卡片正文。同级普通聊天消息只保留类型和嵌套结构。
-- 如果 QQ 只给了文字或链接，报告也会原样显示发起者这条消息的 `content`。缺失的字段保持缺失。普通文字也会结束这次等待。
-- 较长的报告分段回复，每段带 `〔序号/总数〕`。去掉各段第一行后依次拼接即可。超过 5 段时优先尝试发送 UTF-8 的 `card.json`。文件发送失败后最多补发 4 段文本，末尾提示截断。文本发送返回 HTTP 400 或 413 时，若还有回复额度，也会尝试发送 JSON 文件。QQ 的链接、文件或回复次数限制可能影响送达。
+</details>
 
-## 检查范围与存储
+<details>
+<summary>QQ 音乐 · tuwen</summary>
 
-- 只检查命令发起人在原会话的下一条可被动回复的非命令消息，支持群消息、群 @ 消息和单聊。忽略机器人消息和明确发给其他人的消息。不主动发消息。
-- 只申请 `db` 权限。D1 仅保存会话与发起者组合的哈希和截止时间。匹配或取消后删除该标记，过期标记在下次开始时清理。符合条件的消息会查询一次 D1。调试结束后可在面板停用插件。
-- 插件不保存正文、卡片或报告，发送失败只记录状态和错误码。QQ 会话及群文件的留存、框架自身的日志与调试设置独立生效。
+```json
+{
+  "t": "GROUP_MESSAGE_CREATE",
+  "d": {
+    "message_type": 3,
+    "content": "[卡片消息] 图文H5\n摘要: [分享]海滨小城 Seaside Town\njump_url: https://i.y.qq.com/v8/playsong.html?platform=11&songmid=001oPafl2KBsrr&type=0&source=qq\ntag: QQ音乐\ntitle: 海滨小城 Seaside Town\ndesc: HOYO-MiX",
+    "ark_data": {
+      "prompt": "[分享]海滨小城 Seaside Town",
+      "ark_type": "tuwen",
+      "ark_name": "图文H5",
+      "fields": {
+        "desc": "HOYO-MiX",
+        "jump_url": "https://i.y.qq.com/v8/playsong.html?platform=11&songmid=001oPafl2KBsrr&type=0&source=qq",
+        "tag": "QQ音乐",
+        "title": "海滨小城 Seaside Town"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>酷狗音乐 · tuwen</summary>
+
+```json
+{
+  "t": "GROUP_MESSAGE_CREATE",
+  "d": {
+    "message_type": 3,
+    "content": "[卡片消息] 图文H5\n摘要: [分享]WHITE ALBUM\ntag: 酷狗音乐\ntitle: WHITE ALBUM\ndesc: 平野綾 ·《ホワイトアルバム》动画第6、8、10、16-17、24集插曲 \njump_url: https://m.kugou.com/share/?u=example&action=single&hash=950e7dc0b1d4ab7128a16c48b78a1c78&album_id=569524&e_album_audio_id=gug6uc0",
+    "ark_data": {
+      "prompt": "[分享]WHITE ALBUM",
+      "ark_type": "tuwen",
+      "ark_name": "图文H5",
+      "fields": {
+        "desc": "平野綾 ·《ホワイトアルバム》动画第6、8、10、16-17、24集插曲 ",
+        "jump_url": "https://m.kugou.com/share/?u=example&action=single&hash=950e7dc0b1d4ab7128a16c48b78a1c78&album_id=569524&e_album_audio_id=gug6uc0",
+        "tag": "酷狗音乐",
+        "title": "WHITE ALBUM"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>哔哩哔哩 · miniapp</summary>
+
+```json
+{
+  "t": "GROUP_MESSAGE_CREATE",
+  "d": {
+    "message_type": 3,
+    "content": "[卡片消息] 小程序\n摘要: [QQ小程序]无损音质 |（酸爵士/缓拍）Nothing Much Better To Do——Hiroshi Fujiwara【1994 FULL ALBUM】\nsource_logo: http://example.org/bilibili/logo.jpg\ntitle: 无损音质 |（酸爵士/缓拍）Nothing Much Better To Do——Hiroshi Fujiwara【1994 FULL ALBUM】\npreview: https://example.org/bilibili/preview.jpg\nsource: 哔哩哔哩",
+    "ark_data": {
+      "prompt": "[QQ小程序]无损音质 |（酸爵士/缓拍）Nothing Much Better To Do——Hiroshi Fujiwara【1994 FULL ALBUM】",
+      "ark_type": "miniapp",
+      "ark_name": "小程序",
+      "fields": {
+        "preview": "https://example.org/bilibili/preview.jpg",
+        "source": "哔哩哔哩",
+        "source_logo": "http://example.org/bilibili/logo.jpg",
+        "title": "无损音质 |（酸爵士/缓拍）Nothing Much Better To Do——Hiroshi Fujiwara【1994 FULL ALBUM】"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>知乎 · miniapp</summary>
+
+```json
+{
+  "t": "GROUP_MESSAGE_CREATE",
+  "d": {
+    "message_type": 3,
+    "content": "[卡片消息] 小程序\n摘要: [QQ小程序]\nsource: 知乎\nsource_logo: http://example.org/zhihu/logo.jpg\npreview: https://example.org/zhihu/preview.jpg",
+    "ark_data": {
+      "prompt": "[QQ小程序]",
+      "ark_type": "miniapp",
+      "ark_name": "小程序",
+      "fields": {
+        "preview": "https://example.org/zhihu/preview.jpg",
+        "source": "知乎",
+        "source_logo": "http://example.org/zhihu/logo.jpg"
+      }
+    }
+  }
+}
+```
+
+</details>
 
 ## 本地开发
 
-使用 Node.js 22.18+，将插件和 [QFlareBot](https://github.com/QFlareBot/QFlareBot) 放在同一父目录。SDK 与构建工具使用框架仓库中的本地依赖。
+使用 Node.js 22.18+。将插件与 [QFlareBot](https://github.com/QFlareBot/QFlareBot) v0.10.0 或更高版本的源码放在同一父目录下，目录名分别为 `qflarebot-plugin-card-debug` 和 `QFlareBot`。
 
 ```sh
-git clone https://github.com/QFlareBot/QFlareBot.git
-git clone https://github.com/clown145/qflarebot-plugin-card-debug.git
 cd QFlareBot
 pnpm install --frozen-lockfile --filter '@qqbot/plugin-cli...'
 pnpm --filter '@qqbot/plugin-cli...' build
 cd ../qflarebot-plugin-card-debug
 npm ci
-npm run sync
 npm run typecheck
 npm test
 ```
 
-手动修改命令或事件之后请运行 `npm run sync` 并提交根目录的 `manifest.json`。测试使用 QFlareBot 的模拟会话与内存 SQLite，无需 QQ 登录或 Cloudflare 凭证。
+修改匹配规则或版本后，运行 `npm run sync` 并提交更新后的 `manifest.json`。
 
 [群消息事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_message_create.html) · [单聊消息事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/c2c_message_create.html) · [插件开发指南](https://github.com/QFlareBot/QFlareBot/blob/main/docs/plugin-guide.md)

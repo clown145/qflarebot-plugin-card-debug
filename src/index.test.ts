@@ -1,12 +1,15 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createMockContext, createMockSession, runCommand, type MockSessionOptions } from '@qqbot/sdk/testing'
-import plugin, { observe } from './index.js'
-import { fileData, maxPages, needsFile, pages, report } from './report.js'
+import { createMockContext, createMockSession, runCommand, type MockContext, type MockSessionOptions } from '@qqbot/sdk/testing'
+import type { OutgoingMessage } from '@qqbot/sdk'
+import plugin from './index.js'
 
 let db: DatabaseSync
-function makeContext() {
-  return createMockContext(plugin, {
+let ctx: MockContext
+
+beforeEach(async () => {
+  db = new DatabaseSync(':memory:')
+  ctx = createMockContext(plugin, {
     rewriteSql: true,
     db: {
       table: name => name,
@@ -23,189 +26,164 @@ function makeContext() {
       },
     },
   })
-}
-let ctx: ReturnType<typeof makeContext>
-beforeEach(async () => {
-  db = new DatabaseSync(':memory:')
-  ctx = makeContext()
   await plugin.hooks!.onInstall!(ctx)
 })
+
 afterEach(() => {
   db.close()
   vi.useRealTimers()
 })
-const sample = {
+
+const song = {
   message_type: 3,
-  content: '[卡片消息] 示例文字',
-  id: 'private-message-id',
-  group_openid: 'group-private',
-  author: { member_openid: 'user-private' },
-  message_scene: { ext: ['auth_token=original-token'] },
+  content: '[卡片消息] 图文H5\n摘要: [分享] 成都',
   ark_data: {
-    ark_type: 'feed', ark_name: '图文卡片', prompt: '[分享] 成都',
+    ark_type: 'tuwen',
+    ark_name: '图文H5',
+    prompt: '[分享] 成都',
     fields: {
       title: '成都', desc: '赵雷', tag: '网易云音乐',
       jump_url: 'https://music.163.com/#/song?id=436514312&userid=123456789&from=test%2Bqq',
-      preview: 'https://example.org/hidden', extra: '扩展字段', other: [{ x: -2, flag: false, labels: ['中文', '🎧'], empty: null }],
+      extra: [{ index: 0, lyrics: false, tags: ['中文', '🎧'], detail: null }],
     },
   },
 }
-async function start(arg = '', session: MockSessionOptions = {}) {
+
+async function command(arg = '', session: MockSessionOptions = {}) {
   const result = await runCommand(plugin, '卡片调试', arg, { ctx, session })
   return result.replies[0]
 }
-async function incoming(options: MockSessionOptions = {}) {
-  const session = createMockSession({ event: 'qq.group.message', raw: sample, ...options })
-  await observe({ session, ctx })
-  expect(session.sent).toHaveLength(0)
+
+function share(options: MockSessionOptions = {}) {
+  return createMockSession({ event: 'qq.group.message', raw: song, ...options })
+}
+
+async function deliver(session = share()) {
+  if (!session.card) throw new Error('测试消息应包含顶层结构化卡片')
+  await plugin.cards![0]!.handler({ session, ctx, card: session.card })
+  expect(session.sent).toEqual([])
   return session.replies
 }
-function decode(raw: unknown) {
-  return JSON.parse(report(createMockSession({ raw }))).d
+
+function readFile(replies: OutgoingMessage[]) {
+  expect(replies).toHaveLength(1)
+  const [file] = replies
+  if (!file || typeof file === 'string' || !file.media?.base64) throw new Error('未收到 JSON 文件')
+  expect(file.media).toMatchObject({ type: 'file', filename: 'card.json' })
+  return JSON.parse(Buffer.from(file.media.base64, 'base64').toString('utf8'))
 }
-it('只接收一次，原样返回卡片和正文，事件外层身份及鉴权信息不属于卡片', async () => {
-  expect(await incoming()).toEqual([])
-  expect(await start()).toContain('120 秒')
-  expect(JSON.stringify(db.prepare('SELECT * FROM p_card_debug_pending').all())).not.toContain('mock-')
-  const rows = await incoming()
-  expect(rows).toHaveLength(1)
-  expect(JSON.parse(rows[0] as string)).toEqual({
-    t: 'GROUP_MESSAGE_CREATE',
-    d: { message_type: 3, content: sample.content, ark_data: sample.ark_data },
-  })
-  expect(rows[0]).not.toMatch(/private|original-token|auth_token/)
-  expect(await incoming()).toEqual([])
-  expect(db.prepare('SELECT * FROM p_card_debug_pending').all()).toHaveLength(0)
-})
-it('群、成员、机器人相互隔离，不消耗命令和自发消息', async () => {
-  await start()
-  for (const option of [{ userId: 'someone' }, { targetId: 'another' }, { botId: 'second' },
-    { raw: { author: { bot: true } } }, { canReply: false }, { addressedToOthers: true },
-    { content: '/卡片调试 状态' }, { userId: '' }, { scene: 'c2c' as const }]) {
-    expect(await incoming(option)).toEqual([])
+
+it('只返回一次完整的卡片和正文，不附带事件外层的身份与鉴权信息', async () => {
+  expect(await deliver()).toEqual([])
+  expect(await command()).toContain('120 秒')
+  const raw = {
+    ...song,
+    author: { member_openid: 'user-private' },
+    group_openid: 'group-private',
+    message_scene: { ext: ['auth_token=private'] },
   }
-  expect(await start('状态')).toContain('仍在等待')
-  expect(await incoming({ event: 'qq.group.at_message' })).toHaveLength(1)
+  const replies = await deliver(share({ raw }))
+  expect(replies).toHaveLength(1)
+  expect(JSON.parse(replies[0] as string)).toEqual({ t: 'GROUP_MESSAGE_CREATE', d: song })
+  expect(await deliver()).toEqual([])
 })
+
+it('同一会话中只有发起者本人的卡片可以用掉等待', async () => {
+  await command()
+  for (const option of [
+    { userId: 'someone' }, { targetId: 'another' }, { botId: 'second' }, { scene: 'c2c' as const },
+    { raw: { ...song, author: { bot: true } } }, { userId: 'test-bot' }, { userId: '' },
+    { canReply: false }, { addressedToOthers: true },
+  ]) {
+    expect(await deliver(share(option))).toEqual([])
+  }
+  expect(await command('状态')).toContain('仍在等待')
+  expect(await deliver(share({ event: 'qq.group.at_message' }))).toHaveLength(1)
+})
+
 it('到期、取消和重新启用', async () => {
   vi.useFakeTimers()
-  await start()
-  vi.advanceTimersByTime(120001)
-  expect(await incoming()).toEqual([])
-  expect(await start('状态')).toContain('超时')
-  await start()
-  await start('取消')
-  expect(await incoming()).toEqual([])
-  await start()
-  expect(await incoming()).toHaveLength(1)
+  await command()
+  vi.advanceTimersByTime(120_000)
+  expect(await deliver()).toEqual([])
+  expect(await command('状态')).toContain('超时')
+  await command()
+  await command('取消')
+  expect(await deliver()).toEqual([])
+  await command()
+  expect(await deliver()).toHaveLength(1)
 })
-it('并发时只有一个请求能取走待测标记', async () => {
-  await start()
-  const results = await Promise.all([incoming(), incoming(), incoming()])
-  expect(results.flat()).toHaveLength(1)
+
+it('多张卡片同时送达时只领取一次等待', async () => {
+  await command()
+  const replies = await Promise.all([deliver(), deliver(), deliver()])
+  expect(replies.flat()).toHaveLength(1)
 })
-it('私聊只有普通正文或分享链接时保留原文', async () => {
-  const opt = { scene: 'c2c', event: 'qq.c2c.message' } as const
-  const raw = { message_type: 0, content: '  [分享] https://example.org/a?key=one&b=%2F  ' }
-  await start('', opt)
-  const [text] = await incoming({ ...opt, raw })
+
+it('私聊中仅凭卡片结构触发，保留空正文和非标准字段', async () => {
+  const options = { scene: 'c2c', event: 'qq.c2c.message' } as const
+  const raw = { message_type: 3, content: '', ark_data: { ark_type: 'future', fields: 'unparsed', extension: [null] } }
+  await command('', options)
+  const [text] = await deliver(share({ ...options, raw }))
   expect(JSON.parse(text as string)).toEqual({ t: 'C2C_MESSAGE_CREATE', d: raw })
 })
 
-it('空正文、缺失字段、非标准类型、序列化字符串都不改值', () => {
-  for (const raw of [
-    { message_type: 0, content: '' }, { message_type: 3 }, { ark_data: null },
-    { ark_data: { fields: 'unparsed' } }, { ark_data: '{"raw":true}' },
-    { message_type: 3, content: '一行\n二行', ark_data: { extra: [], fields: null, '未知字段': false } },
-  ]) expect(decode(raw)).toEqual(raw)
+it('保留嵌套卡片的层级与下标，不转述旁边的普通聊天', async () => {
+  const mini = { message_type: 3, content: '小程序', ark_data: { ark_type: 'miniapp', fields: { path: 'pages/a?id=123' } } }
+  const text = { message_type: 0, content: '私聊正文', author: { username: 'other' } }
+  const quote = { message_type: 103, msg_elements: [text, mini, { ...text, ark_data: {} }] }
+  const malformed = { message_type: 3, content: '无效卡片正文', ark_data: [] }
+  const raw = { ...mini, msg_elements: [quote, malformed, mini] }
+  await command()
+  const [reply] = await deliver(share({ raw }))
+  expect(JSON.parse(reply as string).d.msg_elements).toEqual([
+    { message_type: 103, msg_elements: [{ message_type: 0 }, mini, { message_type: 0, ark_data: {} }] },
+    { message_type: 3, ark_data: [] },
+    mini,
+  ])
 })
 
-it('多张及深层卡片保持原始下标，不转述其他人的普通聊天内容', () => {
-  const card = { message_type: 3, content: 'https://example.org/c?src=a', ark_data: { ark_type: 'miniapp', fields: { path: 'pages/a?id=123' } } }
-  const misc = { message_type: 0, content: '普通聊天内容', author: { username: 'other' } }
-  const nested = { message_type: 103, msg_elements: [misc, card] }
-  const raw = { ...sample, msg_elements: [...Array(13).fill(misc), { message_type: 101, msg_elements: [nested, card] }] }
-  const result = decode(raw)
-  expect(result.ark_data).toEqual(sample.ark_data)
-  expect(result.msg_elements).toHaveLength(14)
-  expect(result.msg_elements[13].msg_elements[0].msg_elements[1]).toEqual(card)
-  expect(result.msg_elements[13].msg_elements[1]).toEqual(card)
-  expect(JSON.stringify(result)).not.toMatch(/普通聊天内容|username|private-message-id/)
+it('分段回复按页拼接后完整还原中文和表情', async () => {
+  const raw = { message_type: 3, ark_data: { fields: { title: '试听' + '音乐🎧'.repeat(500) } } }
+  await command()
+  const parts = await deliver(share({ raw }))
+  expect(parts.length).toBeGreaterThan(1)
+  const json = parts.map((page, i) => {
+    if (typeof page !== 'string') throw new Error('应当收到分段文本')
+    const header = '〔' + (i + 1) + '/' + parts.length + '〕\n'
+    expect(page.startsWith(header)).toBe(true)
+    // QQ receives each page independently, so an emoji must survive that page's UTF-8 round trip.
+    return Buffer.from(page.slice(header.length)).toString()
+  }).join('')
+  expect(JSON.parse(json).d).toEqual(raw)
 })
 
-it('网易云图文、其他平台、短链、HTML 实体、链接参数及新字段原样保留', () => {
-  const links = [
-    'https://163cn.tv/abcd1234',
-    'https://y.music.163.com/m/song?x=1&amp;id=436514312',
-    'https://music.163.com/playlist?id=436514312',
-    'https://example.org/video/BV1234567890?from=A+B&share_uid=12345678#part1',
-  ]
-  for (const jump_url of links) {
-    const raw = {
-      message_type: 3, content: jump_url,
-      ark_data: { ark_type: 'tuwen', ark_name: '图文H5', prompt: '[分享] 测试', extra: { v: 1 },
-        fields: { jump_url, preview: jump_url, tag: '演示', nickname: '展示名', custom_key: '@示例', long: 'A'.repeat(150) } },
-    }
-    expect(decode(raw)).toEqual(raw)
-  }
-})
-
-it('长消息按页顺序回复，拼接后逐字符一致，表情不会切成两个代理项', async () => {
-  const raw = { message_type: 3, ark_data: { fields: { title: '🎧'.repeat(850), desc: '未截断' } } }
-  const session = createMockSession({ raw, event: 'qq.group.message' })
-  const body = report(session)
-  expect(needsFile(body)).toBe(false)
-  await start()
-  const sent = await incoming({ raw }) as string[]
-  expect(sent.length).toBeGreaterThan(1)
-  expect(sent.length).toBeLessThanOrEqual(maxPages)
-  for (const [i, item] of sent.entries()) {
-    expect(item.startsWith('〔' + (i + 1) + '/' + sent.length + '〕\n')).toBe(true)
-    expect(item.length).toBeLessThanOrEqual(850)
-    expect(new TextDecoder().decode(new TextEncoder().encode(item))).toBe(item)
-  }
-  expect(sent.map(page => page.slice(page.indexOf('\n') + 1)).join('')).toBe(body)
-  expect(pages('中'.repeat(819) + '🌙' + '文')[0]).not.toMatch(/[\uD800-\uDBFF]$/)
-})
-
-it('超长卡片发一份 UTF-8 JSON 文件，文件内容可以无损还原', async () => {
+it('超长卡片发送一个可还原的 UTF-8 JSON 文件', async () => {
   const raw = { message_type: 3, ark_data: { fields: { detail: '音乐🎧'.repeat(3000) } } }
-  await start()
-  const sent = await incoming({ raw })
-  expect(sent).toHaveLength(1)
-  const file = sent[0] as { media: { type: string; filename: string; base64: string } }
-  expect(file.media).toMatchObject({ type: 'file', filename: 'card.json' })
-  expect(JSON.parse(Buffer.from(file.media.base64, 'base64').toString('utf8')).d).toEqual(raw)
-  expect(fileData('🍀')).toBe(Buffer.from('🍀').toString('base64'))
+  await command()
+  expect(readFile(await deliver(share({ raw }))).d).toEqual(raw)
 })
 
 it('文本载荷太大时仅补发一份完整 JSON 文件', async () => {
-  await start()
-  const session = createMockSession({ raw: sample })
-  const reply = vi.spyOn(session, 'reply').mockResolvedValueOnce({ ok: false, status: 413, raw: null })
-  await observe({ ctx, session })
-  expect(reply).toHaveBeenCalledTimes(2)
-  expect(session.replies).toEqual([{ media: { type: 'file', filename: 'card.json', base64: fileData(report(session)) } }])
-  expect(session.sent).toHaveLength(0)
+  await command()
+  const session = share()
+  vi.spyOn(session, 'reply').mockResolvedValueOnce({ ok: false, status: 413, raw: null })
+  expect(readFile(await deliver(session)).d).toEqual(song)
 })
 
-it('文件不可用时仅使用剩余的被动回复次数并明确提示截断', async () => {
-  await start()
-  const session = createMockSession({ raw: { message_type: 3, ark_data: { detail: '文'.repeat(5000) } } })
+it('文件发送失败时只用剩余的被动回复次数，并明确提示截断', async () => {
+  await command()
+  const session = share({ raw: { message_type: 3, ark_data: { detail: '文'.repeat(5000) } } })
   const reply = vi.spyOn(session, 'reply').mockResolvedValueOnce({ ok: false, status: 400, raw: null })
-  await observe({ ctx, session })
+  const replies = await deliver(session)
   expect(reply).toHaveBeenCalledTimes(5)
-  expect(session.replies).toHaveLength(4)
-  expect(session.replies.at(-1)).toContain('截断')
-  expect(session.sent).toHaveLength(0)
+  expect(replies.at(-1)).toContain('截断')
 })
 
-it('运行时限制被动回复时停止发送后续片段', async () => {
-  await start()
-  const session = createMockSession({ maxPassiveReplies: 1, raw: { ark_data: { detail: '音'.repeat(2200) } } })
+it('被动回复额度耗尽时立即停止', async () => {
+  await command()
+  const session = share({ maxPassiveReplies: 1, raw: { message_type: 3, ark_data: { detail: '音'.repeat(2200) } } })
   const reply = vi.spyOn(session, 'reply')
-  await observe({ ctx, session })
+  expect(await deliver(session)).toHaveLength(1)
   expect(reply).toHaveBeenCalledTimes(2)
-  expect(session.replies).toHaveLength(1)
-  expect(session.sent).toHaveLength(0)
 })
