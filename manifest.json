@@ -1,0 +1,43 @@
+{
+  "name": "card-debug",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "permissions": [
+    "db"
+  ],
+  "depends": {},
+  "conflicts": [],
+  "commands": [
+    {
+      "name": "卡片调试",
+      "aliases": [
+        "carddebug"
+      ],
+      "description": "检查自己下一条卡片的字段",
+      "usage": "/卡片调试 [开始|状态|取消]",
+      "scenes": [
+        "c2c",
+        "group"
+      ]
+    }
+  ],
+  "regex": [],
+  "events": [
+    {
+      "block": false,
+      "event": [
+        "qq.group.message",
+        "qq.group.at_message",
+        "qq.c2c.message"
+      ]
+    }
+  ],
+  "buttons": [],
+  "cron": [],
+  "routes": [],
+  "hasMiddleware": false,
+  "services": [],
+  "durableObjects": [],
+  "displayName": "卡片调试",
+  "description": "检查自己下一条 QQ 消息里的卡片字段、跳转链接类型和网易云歌曲 ID，自动隐藏身份和链接参数。"
+}
